@@ -1,0 +1,30 @@
+name: XingchiAPI Daily Check-in
+
+on:
+  schedule:
+    - cron: '5 20 * * *' # 00:05 Asia/Dubai (UTC+4)
+  workflow_dispatch:
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Claim XingchiAPI Daily Check-in
+        env:
+          XINGCHI_AUTH_TOKEN: ${{ secrets.XINGCHI_AUTH_TOKEN }}
+        run: |
+          if [ -z "$XINGCHI_AUTH_TOKEN" ]; then
+            echo "ERROR: XINGCHI_AUTH_TOKEN secret is not set."
+            exit 1
+          fi
+          RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST \
+            "https://api.xingchiapi.com/api/v1/user/checkin?timezone=Asia%2FDubai" \
+            -H "Authorization: Bearer ${XINGCHI_AUTH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -H "Origin: https://api.xingchiapi.com" \
+            -H "Referer: https://api.xingchiapi.com/dashboard")
+          BODY=$(echo "$RESP" | sed '$d')
+          CODE=$(echo "$RESP" | tail -n1 | cut -d: -f2)
+          echo "Status: $CODE"
+          echo "Body: $BODY"
+          test "$CODE" -ge 200 -a "$CODE" -lt 300
