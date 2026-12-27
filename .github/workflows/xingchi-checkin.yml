@@ -2,12 +2,13 @@ name: XingchiAPI Daily Check-in
 
 on:
   schedule:
-    - cron: '0 16 * * *' # 00:00 Asia/Shanghai (UTC+8, Beijing Time)
+    - cron: '5 16 * * *' # 00:05 Asia/Shanghai (UTC+8, Beijing Time)
   workflow_dispatch:
 
 jobs:
   checkin:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Claim XingchiAPI Daily Check-in & Check Balances
         env:
@@ -25,12 +26,29 @@ jobs:
           XINGCHI_REFRESH_TOKEN_5: ${{ secrets.XINGCHI_REFRESH_TOKEN_5 }}
           XINGCHI_REFRESH_TOKEN_6: ${{ secrets.XINGCHI_REFRESH_TOKEN_6 }}
           XINGCHI_REFRESH_TOKEN_7: ${{ secrets.XINGCHI_REFRESH_TOKEN_7 }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           FAILED=0
           CHECKED=0
           echo "| Account | Check-in | Balance |" >> "$GITHUB_STEP_SUMMARY"
           echo "| :--- | :--- | ---: |" >> "$GITHUB_STEP_SUMMARY"
-          for SUFFIX in "" "_2" "_3" "_4" "_5" "_6" "_7"; do
+
+          # Shuffle accounts and spread scheduled runs randomly across 00:05-00:30 Beijing Time (0-1500s)
+          SUFFIXES=( $(printf '%s\n' "" "_2" "_3" "_4" "_5" "_6" "_7" | shuf) )
+          OFFSETS=()
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            OFFSETS=( $(for i in $(seq 1 ${#SUFFIXES[@]}); do echo $((RANDOM % 1501)); done | sort -n) )
+          else
+            OFFSETS=( 0 0 0 0 0 0 0 )
+          fi
+          PREV_OFFSET=0
+
+          for IDX in "${!SUFFIXES[@]}"; do
+            SUFFIX="${SUFFIXES[$IDX]}"
+            TARGET_OFFSET="${OFFSETS[$IDX]}"
+            WAIT_SEC=$((TARGET_OFFSET - PREV_OFFSET))
+            PREV_OFFSET="$TARGET_OFFSET"
+
             AVAR="XINGCHI_AUTH_TOKEN${SUFFIX}"
             RVAR="XINGCHI_REFRESH_TOKEN${SUFFIX}"
             TOKEN="${!AVAR}"
@@ -40,6 +58,12 @@ jobs:
               echo "SKIP: $LABEL is not configured."
               continue
             fi
+
+            if [ "$WAIT_SEC" -gt 0 ]; then
+              echo "Waiting ${WAIT_SEC}s before checking in $LABEL..."
+              sleep "$WAIT_SEC"
+            fi
+
             CHECKED=$((CHECKED + 1))
             echo "=== $LABEL ==="
 
