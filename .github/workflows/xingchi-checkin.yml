@@ -9,7 +9,7 @@ jobs:
   checkin:
     runs-on: ubuntu-latest
     steps:
-      - name: Claim XingchiAPI Daily Check-in
+      - name: Claim XingchiAPI Daily Check-in & Check Balances
         env:
           XINGCHI_AUTH_TOKEN: ${{ secrets.XINGCHI_AUTH_TOKEN }}
           XINGCHI_AUTH_TOKEN_2: ${{ secrets.XINGCHI_AUTH_TOKEN_2 }}
@@ -18,38 +18,87 @@ jobs:
           XINGCHI_AUTH_TOKEN_5: ${{ secrets.XINGCHI_AUTH_TOKEN_5 }}
           XINGCHI_AUTH_TOKEN_6: ${{ secrets.XINGCHI_AUTH_TOKEN_6 }}
           XINGCHI_AUTH_TOKEN_7: ${{ secrets.XINGCHI_AUTH_TOKEN_7 }}
+          XINGCHI_REFRESH_TOKEN: ${{ secrets.XINGCHI_REFRESH_TOKEN }}
+          XINGCHI_REFRESH_TOKEN_2: ${{ secrets.XINGCHI_REFRESH_TOKEN_2 }}
+          XINGCHI_REFRESH_TOKEN_3: ${{ secrets.XINGCHI_REFRESH_TOKEN_3 }}
+          XINGCHI_REFRESH_TOKEN_4: ${{ secrets.XINGCHI_REFRESH_TOKEN_4 }}
+          XINGCHI_REFRESH_TOKEN_5: ${{ secrets.XINGCHI_REFRESH_TOKEN_5 }}
+          XINGCHI_REFRESH_TOKEN_6: ${{ secrets.XINGCHI_REFRESH_TOKEN_6 }}
+          XINGCHI_REFRESH_TOKEN_7: ${{ secrets.XINGCHI_REFRESH_TOKEN_7 }}
         run: |
           FAILED=0
           CHECKED=0
-          for VAR in XINGCHI_AUTH_TOKEN XINGCHI_AUTH_TOKEN_2 XINGCHI_AUTH_TOKEN_3 XINGCHI_AUTH_TOKEN_4 XINGCHI_AUTH_TOKEN_5 XINGCHI_AUTH_TOKEN_6 XINGCHI_AUTH_TOKEN_7; do
-            TOKEN="${!VAR}"
-            if [ -z "$TOKEN" ]; then
-              echo "SKIP: $VAR is not set."
+          echo "| Account | Check-in | Balance |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- | ---: |" >> "$GITHUB_STEP_SUMMARY"
+          for SUFFIX in "" "_2" "_3" "_4" "_5" "_6" "_7"; do
+            AVAR="XINGCHI_AUTH_TOKEN${SUFFIX}"
+            RVAR="XINGCHI_REFRESH_TOKEN${SUFFIX}"
+            TOKEN="${!AVAR}"
+            REFRESH="${!RVAR}"
+            LABEL="Account${SUFFIX:-_1}"
+            if [ -z "$TOKEN" ] && [ -z "$REFRESH" ]; then
+              echo "SKIP: $LABEL is not configured."
               continue
             fi
             CHECKED=$((CHECKED + 1))
-            echo "=== Checking in $VAR ==="
-            RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST \
-              "https://api.xingchiapi.com/api/v1/user/checkin?timezone=Asia%2FShanghai" \
-              -H "Authorization: Bearer ${TOKEN}" \
-              -H "Content-Type: application/json" \
-              -H "Origin: https://api.xingchiapi.com" \
-              -H "Referer: https://api.xingchiapi.com/dashboard")
+            echo "=== $LABEL ==="
+
+            do_checkin() {
+              curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST \
+                "https://api.xingchiapi.com/api/v1/user/checkin?timezone=Asia%2FShanghai" \
+                -H "Authorization: Bearer $1" \
+                -H "Content-Type: application/json" \
+                -H "Origin: https://api.xingchiapi.com" \
+                -H "Referer: https://api.xingchiapi.com/dashboard"
+            }
+
+            RESP=$(do_checkin "$TOKEN")
             BODY=$(echo "$RESP" | sed '$d')
             CODE=$(echo "$RESP" | tail -n1 | cut -d: -f2)
+
+            if [ "$CODE" -eq 401 ] && [ -n "$REFRESH" ]; then
+              echo "Token expired (401) for $LABEL; attempting refresh..."
+              RRESP=$(curl -sS -X POST "https://api.xingchiapi.com/api/v1/auth/refresh" \
+                -H "Content-Type: application/json" \
+                -H "Origin: https://api.xingchiapi.com" \
+                -H "Referer: https://api.xingchiapi.com/dashboard" \
+                -d "{\"refresh_token\":\"${REFRESH}\"}")
+              NEW_TOKEN=$(echo "$RRESP" | jq -r '.data.access_token // empty')
+              if [ -n "$NEW_TOKEN" ]; then
+                TOKEN="$NEW_TOKEN"
+                echo "Refreshed access token for $LABEL."
+                RESP=$(do_checkin "$TOKEN")
+                BODY=$(echo "$RESP" | sed '$d')
+                CODE=$(echo "$RESP" | tail -n1 | cut -d: -f2)
+              else
+                echo "Refresh response: $RRESP"
+              fi
+            fi
+
             echo "Status: $CODE"
             echo "Body: $BODY"
+            RESULT="FAIL ($CODE)"
             if [ "$CODE" -ge 200 ] && [ "$CODE" -lt 300 ]; then
-              echo "OK: $VAR checked in."
+              echo "OK: $LABEL checked in."
+              RESULT="OK"
             elif [ "$CODE" -eq 409 ]; then
-              echo "OK: $VAR already checked in today."
+              echo "OK: $LABEL already checked in today."
+              RESULT="Already claimed"
             else
-              echo "ERROR: $VAR failed with HTTP $CODE."
+              echo "ERROR: $LABEL failed with HTTP $CODE."
               FAILED=$((FAILED + 1))
             fi
+
+            BAL_RESP=$(curl -sS "https://api.xingchiapi.com/api/v1/auth/me?timezone=Asia%2FShanghai" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Origin: https://api.xingchiapi.com" \
+              -H "Referer: https://api.xingchiapi.com/dashboard")
+            BALANCE=$(echo "$BAL_RESP" | jq -r '.data.balance // .data.user.balance // "N/A"')
+            echo "Balance: $BALANCE"
+            echo "| $LABEL | $RESULT | \$$BALANCE |" >> "$GITHUB_STEP_SUMMARY"
           done
           if [ "$CHECKED" -eq 0 ]; then
-            echo "ERROR: No XINGCHI_AUTH_TOKEN secrets were configured."
+            echo "ERROR: No XingchiAPI secrets were configured."
             exit 1
           fi
           if [ "$FAILED" -gt 0 ]; then
