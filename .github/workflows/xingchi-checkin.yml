@@ -30,8 +30,8 @@ jobs:
         run: |
           FAILED=0
           CHECKED=0
-          echo "| Account | Check-in | Balance |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| :--- | :--- | ---: |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Account | Check-in | Balance | Spins | Blind Boxes |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- | ---: | ---: | ---: |" >> "$GITHUB_STEP_SUMMARY"
 
           # Shuffle accounts and spread scheduled runs randomly across 00:05-00:30 Beijing Time (0-1500s)
           SUFFIXES=( $(printf '%s\n' "" "_2" "_3" "_4" "_5" "_6" "_7" | shuf) )
@@ -118,8 +118,16 @@ jobs:
               -H "Origin: https://api.xingchiapi.com" \
               -H "Referer: https://api.xingchiapi.com/dashboard")
             BALANCE=$(echo "$BAL_RESP" | jq -r '.data.balance // .data.user.balance // "N/A"')
-            echo "Balance: $BALANCE"
-            echo "| $LABEL | $RESULT | \$$BALANCE |" >> "$GITHUB_STEP_SUMMARY"
+
+            LOT_RESP=$(curl -sS "https://api.xingchiapi.com/api/v1/lottery?timezone=Asia%2FShanghai" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Origin: https://api.xingchiapi.com" \
+              -H "Referer: https://api.xingchiapi.com/lottery")
+            SPINS=$(echo "$LOT_RESP" | jq -r '.data.available_tickets // 0')
+            BOXES=$(echo "$LOT_RESP" | jq -r '.data.available_blind_boxes // 0')
+
+            echo "Balance: $BALANCE | Spins: $SPINS | Blind Boxes: $BOXES"
+            echo "| $LABEL | $RESULT | \$$BALANCE | $SPINS | $BOXES |" >> "$GITHUB_STEP_SUMMARY"
           done
           if [ "$CHECKED" -eq 0 ]; then
             echo "ERROR: No XingchiAPI secrets were configured."
