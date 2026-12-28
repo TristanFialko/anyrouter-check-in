@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Claim XingchiAPI Daily Check-in & Check Balances
+      - name: Claim XingchiAPI Daily Check-in, Balances & Auto-Spin Lottery
         env:
           XINGCHI_AUTH_TOKEN: ${{ secrets.XINGCHI_AUTH_TOKEN }}
           XINGCHI_AUTH_TOKEN_2: ${{ secrets.XINGCHI_AUTH_TOKEN_2 }}
@@ -30,8 +30,8 @@ jobs:
         run: |
           FAILED=0
           CHECKED=0
-          echo "| Account | Check-in | Balance | Spins | Blind Boxes |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| :--- | :--- | ---: | ---: | ---: |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Account | Check-in | Balance | Spins Won | Blind Boxes |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- | ---: | :--- | ---: |" >> "$GITHUB_STEP_SUMMARY"
 
           # Shuffle accounts and spread scheduled runs randomly across 00:05-00:30 Beijing Time (0-1500s)
           SUFFIXES=( $(printf '%s\n' "" "_2" "_3" "_4" "_5" "_6" "_7" | shuf) )
@@ -113,21 +113,43 @@ jobs:
               FAILED=$((FAILED + 1))
             fi
 
-            BAL_RESP=$(curl -sS "https://api.xingchiapi.com/api/v1/auth/me?timezone=Asia%2FShanghai" \
-              -H "Authorization: Bearer ${TOKEN}" \
-              -H "Origin: https://api.xingchiapi.com" \
-              -H "Referer: https://api.xingchiapi.com/dashboard")
-            BALANCE=$(echo "$BAL_RESP" | jq -r '.data.balance // .data.user.balance // "N/A"')
-
             LOT_RESP=$(curl -sS "https://api.xingchiapi.com/api/v1/lottery?timezone=Asia%2FShanghai" \
               -H "Authorization: Bearer ${TOKEN}" \
               -H "Origin: https://api.xingchiapi.com" \
               -H "Referer: https://api.xingchiapi.com/lottery")
             SPINS=$(echo "$LOT_RESP" | jq -r '.data.available_tickets // 0')
             BOXES=$(echo "$LOT_RESP" | jq -r '.data.available_blind_boxes // 0')
+            PRIZES="None"
 
-            echo "Balance: $BALANCE | Spins: $SPINS | Blind Boxes: $BOXES"
-            echo "| $LABEL | $RESULT | \$$BALANCE | $SPINS | $BOXES |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$SPINS" -gt 0 ]; then
+              PRIZE_LIST=()
+              CAP=$SPINS
+              if [ "$CAP" -gt 10 ]; then CAP=10; fi
+              for s in $(seq 1 "$CAP"); do
+                DRESP=$(curl -sS -X POST "https://api.xingchiapi.com/api/v1/lottery/draw" \
+                  -H "Authorization: Bearer ${TOKEN}" \
+                  -H "Content-Type: application/json" \
+                  -H "Origin: https://api.xingchiapi.com" \
+                  -H "Referer: https://api.xingchiapi.com/lottery")
+                PLABEL=$(echo "$DRESP" | jq -r '.data.prize_label // "err"')
+                BOXES=$(echo "$DRESP" | jq -r ".data.available_blind_boxes // $BOXES")
+                echo "Lottery spin #$s for $LABEL: $PLABEL"
+                PRIZE_LIST+=("$PLABEL")
+                REMAIN=$(echo "$DRESP" | jq -r '.data.available_tickets // 0')
+                if [ "$REMAIN" -le 0 ]; then break; fi
+                sleep 2
+              done
+              PRIZES=$(IFS=", "; echo "${PRIZE_LIST[*]}")
+            fi
+
+            BAL_RESP=$(curl -sS "https://api.xingchiapi.com/api/v1/auth/me?timezone=Asia%2FShanghai" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Origin: https://api.xingchiapi.com" \
+              -H "Referer: https://api.xingchiapi.com/dashboard")
+            BALANCE=$(echo "$BAL_RESP" | jq -r '.data.balance // .data.user.balance // "N/A"')
+
+            echo "Balance: $BALANCE | Spins: $SPINS ($PRIZES) | Blind Boxes: $BOXES"
+            echo "| $LABEL | $RESULT | \$$BALANCE | $PRIZES | $BOXES |" >> "$GITHUB_STEP_SUMMARY"
           done
           if [ "$CHECKED" -eq 0 ]; then
             echo "ERROR: No XingchiAPI secrets were configured."
