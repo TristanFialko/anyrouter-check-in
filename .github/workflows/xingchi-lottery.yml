@@ -1,0 +1,104 @@
+name: XingchiAPI Hourly Lottery Auto-Spin
+
+on:
+  schedule:
+    - cron: '17 * * * *' # Every hour at :17
+  workflow_dispatch:
+
+jobs:
+  lottery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check & Auto-Spin Available Lottery Tickets
+        env:
+          XINGCHI_AUTH_TOKEN: ${{ secrets.XINGCHI_AUTH_TOKEN }}
+          XINGCHI_AUTH_TOKEN_2: ${{ secrets.XINGCHI_AUTH_TOKEN_2 }}
+          XINGCHI_AUTH_TOKEN_3: ${{ secrets.XINGCHI_AUTH_TOKEN_3 }}
+          XINGCHI_AUTH_TOKEN_4: ${{ secrets.XINGCHI_AUTH_TOKEN_4 }}
+          XINGCHI_AUTH_TOKEN_5: ${{ secrets.XINGCHI_AUTH_TOKEN_5 }}
+          XINGCHI_AUTH_TOKEN_6: ${{ secrets.XINGCHI_AUTH_TOKEN_6 }}
+          XINGCHI_AUTH_TOKEN_7: ${{ secrets.XINGCHI_AUTH_TOKEN_7 }}
+          XINGCHI_REFRESH_TOKEN: ${{ secrets.XINGCHI_REFRESH_TOKEN }}
+          XINGCHI_REFRESH_TOKEN_2: ${{ secrets.XINGCHI_REFRESH_TOKEN_2 }}
+          XINGCHI_REFRESH_TOKEN_3: ${{ secrets.XINGCHI_REFRESH_TOKEN_3 }}
+          XINGCHI_REFRESH_TOKEN_4: ${{ secrets.XINGCHI_REFRESH_TOKEN_4 }}
+          XINGCHI_REFRESH_TOKEN_5: ${{ secrets.XINGCHI_REFRESH_TOKEN_5 }}
+          XINGCHI_REFRESH_TOKEN_6: ${{ secrets.XINGCHI_REFRESH_TOKEN_6 }}
+          XINGCHI_REFRESH_TOKEN_7: ${{ secrets.XINGCHI_REFRESH_TOKEN_7 }}
+        run: |
+          echo "| Account | Spins Won | Blind Boxes | Balance |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- | ---: | ---: |" >> "$GITHUB_STEP_SUMMARY"
+          for SUFFIX in "" "_2" "_3" "_4" "_5" "_6" "_7"; do
+            AVAR="XINGCHI_AUTH_TOKEN${SUFFIX}"
+            RVAR="XINGCHI_REFRESH_TOKEN${SUFFIX}"
+            TOKEN="${!AVAR}"
+            REFRESH="${!RVAR}"
+            LABEL="Account${SUFFIX:-_1}"
+            if [ -z "$TOKEN" ] && [ -z "$REFRESH" ]; then
+              continue
+            fi
+
+            RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" \
+              "https://api.xingchiapi.com/api/v1/lottery?timezone=Asia%2FShanghai" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Origin: https://api.xingchiapi.com" \
+              -H "Referer: https://api.xingchiapi.com/lottery")
+            BODY=$(echo "$RESP" | sed '$d')
+            CODE=$(echo "$RESP" | tail -n1 | cut -d: -f2)
+
+            if [ "$CODE" -eq 401 ] && [ -n "$REFRESH" ]; then
+              RRESP=$(curl -sS -X POST "https://api.xingchiapi.com/api/v1/auth/refresh" \
+                -H "Content-Type: application/json" \
+                -H "Origin: https://api.xingchiapi.com" \
+                -H "Referer: https://api.xingchiapi.com/dashboard" \
+                -d "{\"refresh_token\":\"${REFRESH}\"}")
+              NEW_TOKEN=$(echo "$RRESP" | jq -r '.data.access_token // empty')
+              if [ -n "$NEW_TOKEN" ]; then
+                TOKEN="$NEW_TOKEN"
+                RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" \
+                  "https://api.xingchiapi.com/api/v1/lottery?timezone=Asia%2FShanghai" \
+                  -H "Authorization: Bearer ${TOKEN}" \
+                  -H "Origin: https://api.xingchiapi.com" \
+                  -H "Referer: https://api.xingchiapi.com/lottery")
+                BODY=$(echo "$RESP" | sed '$d')
+                CODE=$(echo "$RESP" | tail -n1 | cut -d: -f2)
+              fi
+            fi
+
+            if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+              echo "ERROR: $LABEL lottery check returned HTTP $CODE"
+              echo "| $LABEL | ERR ($CODE) | - | - |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            SPINS=$(echo "$BODY" | jq -r '.data.available_tickets // 0')
+            BOXES=$(echo "$BODY" | jq -r '.data.available_blind_boxes // 0')
+            PRIZES="None"
+            BALANCE="-"
+
+            if [ "$SPINS" -gt 0 ]; then
+              PRIZE_LIST=()
+              CAP=$SPINS
+              if [ "$CAP" -gt 10 ]; then CAP=10; fi
+              for s in $(seq 1 "$CAP"); do
+                DRESP=$(curl -sS -X POST "https://api.xingchiapi.com/api/v1/lottery/draw" \
+                  -H "Authorization: Bearer ${TOKEN}" \
+                  -H "Content-Type: application/json" \
+                  -H "Origin: https://api.xingchiapi.com" \
+                  -H "Referer: https://api.xingchiapi.com/lottery")
+                PLABEL=$(echo "$DRESP" | jq -r '.data.prize_label // "err"')
+                BOXES=$(echo "$DRESP" | jq -r ".data.available_blind_boxes // $BOXES")
+                BALANCE=$(echo "$DRESP" | jq -r ".data.new_balance // \"$BALANCE\"")
+                echo "Spin #$s for $LABEL: $PLABEL"
+                PRIZE_LIST+=("$PLABEL")
+                REMAIN=$(echo "$DRESP" | jq -r '.data.available_tickets // 0')
+                if [ "$REMAIN" -le 0 ]; then break; fi
+                sleep 2
+              done
+              PRIZES=$(IFS=", "; echo "${PRIZE_LIST[*]}")
+            fi
+
+            echo "$LABEL: Spins=$SPINS ($PRIZES) | BlindBoxes=$BOXES | Balance=$BALANCE"
+            echo "| $LABEL | $PRIZES | $BOXES | $BALANCE |" >> "$GITHUB_STEP_SUMMARY"
+          done
