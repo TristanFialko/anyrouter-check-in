@@ -12,6 +12,7 @@ jobs:
     steps:
       - name: Claim XingchiAPI Daily Check-in, Balances & Auto-Spin Lottery
         env:
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
           XINGCHI_AUTH_TOKEN: ${{ secrets.XINGCHI_AUTH_TOKEN }}
           XINGCHI_AUTH_TOKEN_2: ${{ secrets.XINGCHI_AUTH_TOKEN_2 }}
           XINGCHI_AUTH_TOKEN_3: ${{ secrets.XINGCHI_AUTH_TOKEN_3 }}
@@ -33,7 +34,6 @@ jobs:
           echo "| Account | Check-in | Balance | Spins Won | Blind Boxes |" >> "$GITHUB_STEP_SUMMARY"
           echo "| :--- | :--- | ---: | :--- | ---: |" >> "$GITHUB_STEP_SUMMARY"
 
-          # Use "1" as a placeholder so shuf/word-splitting never drops Account_1
           SUFFIXES=( $(printf '%s\n' "1" "_2" "_3" "_4" "_5" "_6" "_7" | shuf) )
           OFFSETS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
@@ -87,21 +87,29 @@ jobs:
             CODE=$(echo "$RESP" | tail -n1 | cut -d: -f2)
 
             if [ "$CODE" -eq 401 ] && [ -n "$REFRESH" ]; then
-              echo "Token expired (401) for $LABEL; attempting refresh..."
+              echo "Token expired (401) for $LABEL; refreshing..."
               RRESP=$(curl -sS -X POST "https://api.xingchiapi.com/api/v1/auth/refresh" \
                 -H "Content-Type: application/json" \
                 -H "Origin: https://api.xingchiapi.com" \
                 -H "Referer: https://api.xingchiapi.com/dashboard" \
                 -d "{\"refresh_token\":\"${REFRESH}\"}")
               NEW_TOKEN=$(echo "$RRESP" | jq -r '.data.access_token // empty')
+              NEW_REFRESH=$(echo "$RRESP" | jq -r '.data.refresh_token // empty')
               if [ -n "$NEW_TOKEN" ]; then
                 TOKEN="$NEW_TOKEN"
                 echo "Refreshed access token for $LABEL."
+                if [ -n "$GH_SECRETS_TOKEN" ]; then
+                  GH_TOKEN="$GH_SECRETS_TOKEN" gh secret set "$AVAR" -R "$GITHUB_REPOSITORY" --body "$NEW_TOKEN"
+                  if [ -n "$NEW_REFRESH" ]; then
+                    GH_TOKEN="$GH_SECRETS_TOKEN" gh secret set "$RVAR" -R "$GITHUB_REPOSITORY" --body "$NEW_REFRESH"
+                    echo "Persisted rotated access + refresh tokens for $LABEL to GitHub Secrets."
+                  fi
+                fi
                 RESP=$(do_checkin "$TOKEN")
                 BODY=$(echo "$RESP" | sed '$d')
                 CODE=$(echo "$RESP" | tail -n1 | cut -d: -f2)
               else
-                echo "Refresh response: $RRESP"
+                echo "Refresh failed: $RRESP"
               fi
             fi
 
