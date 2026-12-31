@@ -30,7 +30,8 @@ jobs:
         run: |
           echo "| Account | Spins Won | Blind Boxes | Balance |" >> "$GITHUB_STEP_SUMMARY"
           echo "| :--- | :--- | ---: | ---: |" >> "$GITHUB_STEP_SUMMARY"
-          for SUFFIX in "" "_2" "_3" "_4" "_5" "_6" "_7"; do
+          # Account_2 paused (USER_INACTIVE); secrets kept intact for easy re-enable
+          for SUFFIX in "" "_3" "_4" "_5" "_6" "_7"; do
             AVAR="XINGCHI_AUTH_TOKEN${SUFFIX}"
             RVAR="XINGCHI_REFRESH_TOKEN${SUFFIX}"
             TOKEN="${!AVAR}"
