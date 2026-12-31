@@ -34,7 +34,8 @@ jobs:
           echo "| Account | Check-in | Balance | Spins Won | Blind Boxes |" >> "$GITHUB_STEP_SUMMARY"
           echo "| :--- | :--- | ---: | :--- | ---: |" >> "$GITHUB_STEP_SUMMARY"
 
-          SUFFIXES=( $(printf '%s\n' "1" "_2" "_3" "_4" "_5" "_6" "_7" | shuf) )
+          # Account_2 paused (USER_INACTIVE); secrets kept intact for easy re-enable
+          SUFFIXES=( $(printf '%s\n' "1" "_3" "_4" "_5" "_6" "_7" | shuf) )
           OFFSETS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
             OFFSETS=( $(for i in $(seq 1 ${#SUFFIXES[@]}); do echo $((RANDOM % 1501)); done | sort -n) )
